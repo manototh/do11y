@@ -281,9 +281,12 @@ export function validateConfig(config: Do11yConfig): boolean {
  *  Change this constant (not a config field) to switch CDN providers. */
 const OTEL_CDN_BASE = "https://esm.sh/";
 
-/** Version of the OTel SDK packages loaded from the CDN.
- *  Keep in sync with the `@opentelemetry/*` peer/dev dependencies in package.json. */
-const OTEL_SDK_VERSION = "0.223.0";
+/** Versions of the OTel packages loaded from the CDN. Keep in sync with the
+ *  `@opentelemetry/*` peer/dev dependencies in package.json (Browser SDK 0.11.0
+ *  line: api 1.10.x, sdk-logs/resources 3.1.x, OTLP exporter 0.302.x). */
+const OTEL_API_VERSION = "1.10.0";
+const OTEL_SDK_VERSION = "3.1.2";
+const OTEL_EXPORTER_VERSION = "0.302.0";
 
 /** Emit a single event through the OTel Logger. */
 function emitOtlpRecord(eventName: string, event: Record<string, unknown>, eventTime: Date): void {
@@ -338,15 +341,20 @@ async function initOtelSdk(config: Do11yConfig): Promise<void> {
     if (_otelModuleLoader) return _otelModuleLoader(spec);
     return import(/* @vite-ignore */ spec);
   };
-  const apiLogs = (await importModule(`${cdnBase}@opentelemetry/api-logs@${OTEL_SDK_VERSION}`)) as {
+  const api = (await importModule(`${cdnBase}@opentelemetry/api@${OTEL_API_VERSION}`)) as {
     logs: { setGlobalLoggerProvider: (provider: unknown) => void };
+  };
+  const resources = (await importModule(
+    `${cdnBase}@opentelemetry/resources@${OTEL_SDK_VERSION}`,
+  )) as {
+    resourceFromAttributes: (attributes: Record<string, unknown>) => unknown;
   };
   const sdkLogs = (await importModule(`${cdnBase}@opentelemetry/sdk-logs@${OTEL_SDK_VERSION}`)) as {
     LoggerProvider: new (config: unknown) => { getLogger: (name: string) => OTelLogger };
     BatchLogRecordProcessor: new (config: unknown) => unknown;
   };
   const otlpExporter = (await importModule(
-    `${cdnBase}@opentelemetry/exporter-logs-otlp-http@${OTEL_SDK_VERSION}`,
+    `${cdnBase}@opentelemetry/exporter-logs-otlp-http@${OTEL_EXPORTER_VERSION}`,
   )) as {
     OTLPLogExporter: new (config: unknown) => unknown;
   };
@@ -361,9 +369,7 @@ async function initOtelSdk(config: Do11yConfig): Promise<void> {
   };
 
   const loggerProvider = new sdkLogs.LoggerProvider({
-    resource: {
-      attributes: resourceAttrs,
-    },
+    resource: resources.resourceFromAttributes(resourceAttrs),
     processors: [
       new sdkLogs.BatchLogRecordProcessor({
         exporter: new otlpExporter.OTLPLogExporter({
@@ -374,7 +380,7 @@ async function initOtelSdk(config: Do11yConfig): Promise<void> {
     ],
   });
 
-  apiLogs.logs.setGlobalLoggerProvider(loggerProvider);
+  api.logs.setGlobalLoggerProvider(loggerProvider);
   _otelLogger = loggerProvider.getLogger("do11y");
 
   // Replay any events that arrived while the SDK was loading.

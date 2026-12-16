@@ -67,10 +67,10 @@ const FEEDBACK_NONE = new Set(['docusaurus', 'nextra', 'vitepress', 'starlight']
  * Generate a test HTML page that loads DocsInstrumentation with a custom
  * OTel LoggerProvider that captures log records into sessionStorage.
  *
- * The importmap redirects @opentelemetry/instrumentation to its browser-safe
- * ESM build (the default entry imports Node.js modules). The module script
- * sets a global LoggerProvider before creating DocsInstrumentation, so all
- * emitted log records are stored in sessionStorage under 'do11y_test_records'.
+ * The importmap maps the OTel API packages to their ESM builds in
+ * node_modules. The module script sets a global LoggerProvider before enabling
+ * DocsInstrumentation, so all emitted log records are stored in sessionStorage
+ * under 'do11y_test_records'.
  */
 function generateInstrumentationHtml(
   framework: string,
@@ -79,9 +79,8 @@ function generateInstrumentationHtml(
 ): string {
   const importmap = {
     imports: {
-      '@opentelemetry/api': `${rootUrl}/node_modules/@opentelemetry/api/build/esm/index.js`,
-      '@opentelemetry/api-logs': `${rootUrl}/node_modules/@opentelemetry/api-logs/build/esm/index.js`,
-      '@opentelemetry/instrumentation': `${rootUrl}/node_modules/@opentelemetry/instrumentation/build/esm/platform/browser/index.js`,
+      '@opentelemetry/api': `${rootUrl}/node_modules/@opentelemetry/api/dist/index.mjs`,
+      '@opentelemetry/browser-api': `${rootUrl}/node_modules/@opentelemetry/browser-api/dist/index.js`,
     },
   };
 
@@ -98,7 +97,7 @@ ${fixtureBody}
 // Custom LoggerProvider: capture all emitted log records into sessionStorage
 // so they survive page navigations (same-origin).
 const STORAGE_KEY = 'do11y_test_records';
-const { logs } = await import('@opentelemetry/api-logs');
+const { logs } = await import('@opentelemetry/api');
 logs.setGlobalLoggerProvider({
   getLogger: () => ({
     emit: (record) => {
@@ -179,9 +178,8 @@ function generateSpaTestFixture(rootUrl: string, fixtureDir: string): void {
 
   const importmap = {
     imports: {
-      '@opentelemetry/api': `${rootUrl}/node_modules/@opentelemetry/api/build/esm/index.js`,
-      '@opentelemetry/api-logs': `${rootUrl}/node_modules/@opentelemetry/api-logs/build/esm/index.js`,
-      '@opentelemetry/instrumentation': `${rootUrl}/node_modules/@opentelemetry/instrumentation/build/esm/platform/browser/index.js`,
+      '@opentelemetry/api': `${rootUrl}/node_modules/@opentelemetry/api/dist/index.mjs`,
+      '@opentelemetry/browser-api': `${rootUrl}/node_modules/@opentelemetry/browser-api/dist/index.js`,
     },
   };
 
@@ -196,7 +194,7 @@ function generateSpaTestFixture(rootUrl: string, fixtureDir: string): void {
 ${startBody}
 <script type="module">
 const STORAGE_KEY = 'do11y_test_records';
-const { logs } = await import('@opentelemetry/api-logs');
+const { logs } = await import('@opentelemetry/api');
 logs.setGlobalLoggerProvider({
   getLogger: () => ({
     emit: (record) => {
@@ -236,11 +234,10 @@ window.__do11ySpaNavigated = true;
  * Generate the ordering regression fixture.
  *
  * Reproduces the documented-but-broken pattern: the instrumentation is
- * constructed (and self-enables, emitting the initial page_view) BEFORE the
- * global LoggerProvider is registered. The emit path must lazily resolve the
- * logger per event so records emitted AFTER the provider is registered still
- * flow through it (api-logs version negotiation). Without the lazy-logger
- * fix, every record is silently dropped by the NOOP logger.
+ * enabled (emitting the initial page_view) BEFORE the global LoggerProvider is
+ * registered. The emit path must buffer events emitted before registration and
+ * replay them once a provider appears, and logs resolved through the Logs API
+ * proxy must delegate to the provider registered later.
  */
 function generateOrderingTestFixture(rootUrl: string, fixtureDir: string): void {
   const framework = 'mintlify';
@@ -251,9 +248,8 @@ function generateOrderingTestFixture(rootUrl: string, fixtureDir: string): void 
 
   const importmap = {
     imports: {
-      '@opentelemetry/api': `${rootUrl}/node_modules/@opentelemetry/api/build/esm/index.js`,
-      '@opentelemetry/api-logs': `${rootUrl}/node_modules/@opentelemetry/api-logs/build/esm/index.js`,
-      '@opentelemetry/instrumentation': `${rootUrl}/node_modules/@opentelemetry/instrumentation/build/esm/platform/browser/index.js`,
+      '@opentelemetry/api': `${rootUrl}/node_modules/@opentelemetry/api/dist/index.mjs`,
+      '@opentelemetry/browser-api': `${rootUrl}/node_modules/@opentelemetry/browser-api/dist/index.js`,
     },
   };
 
@@ -272,12 +268,12 @@ const { DocsInstrumentation } = await import('${rootUrl}/dist/instrumentation/in
 const inst = new DocsInstrumentation({ framework: '${framework}', debug: false });
 inst.enable();
 window.__do11yTestInstrumentation = inst;
-// The initial page_view emitted during enable() is intentionally dropped:
-// no LoggerProvider is registered yet.
+// The initial page_view emitted during enable() is buffered: no
+// LoggerProvider is registered yet.
 
-// Register the LoggerProvider AFTER the instrumentation was constructed —
+// Register the LoggerProvider AFTER the instrumentation was enabled —
 // this is the regression scenario that used to silently lose all events.
-const { logs } = await import('@opentelemetry/api-logs');
+const { logs } = await import('@opentelemetry/api');
 logs.setGlobalLoggerProvider({
   getLogger: () => ({
     emit: (record) => {
@@ -891,7 +887,7 @@ describe('integration / instrumentation', () => {
   }, 30000);
 
   // ─── Phase 3c: provider-after-instrumentation ordering regression ────────
-  it('flows events when the LoggerProvider is registered after construction', async () => {
+  it('flows events when the LoggerProvider is registered after enable', async () => {
     const page = await browser.newPage();
     await page.setViewport({ width: 1440, height: 900 });
 
@@ -905,9 +901,10 @@ describe('integration / instrumentation', () => {
       await sleep(500);
 
       // The initial page_view was emitted before the provider was registered
-      // and must have been dropped; nothing should be stored yet.
+      // and buffered; it must have been replayed once the provider appeared.
       const before = await readAndClearRecords(page);
-      expect(before.length).toBe(0);
+      const earlyEvents = extractEvents(before as any[]);
+      expect(earlyEvents.map((e: any) => e.eventName)).toContain('browser.do11y.page_view');
 
       // Events emitted after registration must flow through the provider.
       await page.evaluate(() => {

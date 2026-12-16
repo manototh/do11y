@@ -23,7 +23,7 @@ src/
   │                      batching, HTTP/Supabase/OTLP transport.
   instrumentation/    ← npm OTel instrumentation. DocsInstrumentation
                          extends InstrumentationBase from @opentelemetry/
-                         instrumentation.
+                         browser-api.
 ```
 
 The `src/standalone/` entry produces `dist/do11y.js` and `dist/do11y.min.js` (IIFE for script tags).

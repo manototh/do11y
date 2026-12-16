@@ -3,15 +3,13 @@
  *
  * DocsInstrumentation configuration types.
  */
-import type { InstrumentationConfig } from "@opentelemetry/instrumentation";
 import type { Do11yConfig, FrameworkPreset } from "../core/types.js";
 import { DEFAULT_RATE_LIMIT_MS } from "../core/rate-limit.js";
 
 /**
  * Configuration options for DocsInstrumentation.
- * Extends InstrumentationConfig with do11y-specific settings.
  */
-export interface DocsInstrumentationConfig extends InstrumentationConfig {
+export interface DocsInstrumentationConfig {
   /** Documentation framework preset. Default: 'mintlify' */
   framework?: FrameworkPreset;
 

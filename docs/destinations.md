@@ -160,7 +160,7 @@ pnpm add @manototh/do11y
 
 :::
 
-Install the [OTel Browser SDK](https://github.com/open-telemetry/opentelemetry-browser/tree/main/packages/sdk).
+Install the [OTel Browser SDK](https://github.com/open-telemetry/opentelemetry-browser/tree/main/packages/sdk) and its peer dependency `@opentelemetry/api@^1.10.0`. Do11y's instrumentation entry also declares optional peer dependencies on `@opentelemetry/api` (`>=1.10.0 <1.11.0`) and `@opentelemetry/browser-api` (`^0.4.0`); install them explicitly if your package manager does not provide them through the Browser SDK.
 
 ### Configure OTel Browser SDK
 
@@ -169,18 +169,22 @@ Install the [OTel Browser SDK](https://github.com/open-telemetry/opentelemetry-b
 Pass Do11y to the SDK's `instrumentations` option:
 
 ```ts
-import { startLogsSdk } from '@opentelemetry/browser-sdk/logs';
+import { startBrowserSdk } from '@opentelemetry/browser-sdk';
 import { DocsInstrumentation } from '@manototh/do11y/instrumentation';
 
-startLogsSdk({
+startBrowserSdk({
   serviceName: 'my-docs-site',
-  exportConfig: {
-    url: 'https://otel-collector.example.com/v1/logs',
+  logs: {
+    exportConfig: {
+      url: 'https://otel-collector.example.com/v1/logs',
+    },
   },
   instrumentations: [
     new DocsInstrumentation({ framework: 'docusaurus' }),
   ],
 });
 ```
+
+The SDK enables the instrumentations you pass and gives each one its LoggerProvider. `startLogsSdk()` starts only the logs signal and does not enable instrumentations; use `startBrowserSdk()` (or call `enable()` on the instrumentation yourself) when using `DocsInstrumentation`.
 
 Do11y supports the latest version of the OpenTelemetry Browser SDK. No backward compatibility is guaranteed with earlier versions.

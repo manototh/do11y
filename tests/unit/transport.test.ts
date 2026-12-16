@@ -410,6 +410,7 @@ describe('transport', () => {
     // initOtelSdk → drainPendingOtlp path can be exercised.
     const fakeOtelModules = () => ({
       logs: { setGlobalLoggerProvider: () => {} },
+      resourceFromAttributes: (attributes: Record<string, unknown>) => ({ attributes }),
       LoggerProvider: class {
         getLogger(): { emit: (record: (typeof mockOtelRecords)[number]) => void } {
           return {
@@ -593,6 +594,29 @@ describe('transport', () => {
       queueEvent(config, 'browser.do11y.page_view', {});
       expect(__testing_getPendingOtlpCount()).toBe(0);
       expect(getRequests()).toHaveLength(0);
+    });
+
+    it('loads the OTel packages pinned to the Browser SDK 0.11.0 line', async () => {
+      __testing_setOtelLogger(null);
+      const loaded: string[] = [];
+      __testing_setOtelModuleLoader(async (spec) => {
+        loaded.push(spec);
+        return fakeOtelModules();
+      });
+      const config = makeSupabaseConfig({
+        destination: 'otlp',
+        otelSdkEndpoint: 'https://otel.example.com',
+      });
+      queueEvent(config, 'browser.do11y.page_view', {});
+
+      await vi.waitFor(() => expect(mockOtelRecords).toHaveLength(1));
+
+      expect(loaded).toEqual([
+        'https://esm.sh/@opentelemetry/api@1.10.0',
+        'https://esm.sh/@opentelemetry/resources@3.1.2',
+        'https://esm.sh/@opentelemetry/sdk-logs@3.1.2',
+        'https://esm.sh/@opentelemetry/exporter-logs-otlp-http@0.302.0',
+      ]);
     });
 
     it('never POSTs a leaked queue to the HTTP endpoint in OTLP mode', () => {
