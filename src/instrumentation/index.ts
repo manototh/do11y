@@ -10,20 +10,17 @@
  * pipeline as their auto-instrumentations.
  *
  * Example:
- *   import { startLogsSdk } from '@opentelemetry/browser-sdk/logs';
+ *   import { startBrowserSdk } from '@opentelemetry/browser-sdk';
  *   import { DocsInstrumentation } from '@manototh/do11y/instrumentation';
  *
- *   startLogsSdk({
+ *   startBrowserSdk({
  *     serviceName: 'my-docs',
  *     logs: { exportConfig: { url: 'https://otel.example.com/v1/logs' } },
+ *     instrumentations: [new DocsInstrumentation({ framework: 'mintlify' })],
  *   });
- *
- *   // DocsInstrumentation self-enables on construction; the LoggerProvider
- *   // must be registered first (see startLogsSdk above).
- *   new DocsInstrumentation({ framework: 'mintlify' });
  */
-import { InstrumentationBase } from "@opentelemetry/instrumentation";
-import { logs, type LogAttributes } from "@opentelemetry/api-logs";
+import { InstrumentationBase } from "@opentelemetry/browser-api";
+import { logs, type Attributes } from "@opentelemetry/api";
 import type { Do11yConfig, EmitFn } from "../core/types.js";
 import {
   VERSION,
@@ -67,10 +64,10 @@ export type { DocsInstrumentationConfig } from "./config.js";
 
 /**
  * True once a global LoggerProvider is registered. Before registration,
- * logs.getLoggerProvider() returns api-logs' ProxyLoggerProvider, which
+ * logs.getLoggerProvider() returns the Logs API's ProxyLoggerProvider, which
  * exposes an internal `_setDelegate` method; real providers (e.g. sdk-logs
- * LoggerProvider) do not. api-logs version negotiation shares the same
- * proxy across copies, so this holds regardless of which copy registered.
+ * LoggerProvider) do not. The API registry is shared across copies via
+ * globalThis, so this holds regardless of which copy registered.
  */
 function providerIsRegistered(): boolean {
   try {
@@ -91,42 +88,28 @@ function providerIsRegistered(): boolean {
  * and other browser instrumentations.
  */
 export class DocsInstrumentation extends InstrumentationBase<DocsInstrumentationConfig> {
-  // NOTE: no field initializers here. The browser build of InstrumentationBase
-  // calls enable() from its constructor — BEFORE subclass field initializers
-  // run. An initializer like `= {}` or `= null` would therefore run AFTER
-  // enable() and wipe the config/state it set during construction (the
-  // self-enabling path used by the docs). That silently disabled debug logging
-  // and sessionAttributes, and left disable() unable to find the SPA observers.
-  // Definite-assignment (`!`) keeps enable()/disable() the sole owners.
-  private _do11yConfig!: Partial<Do11yConfig>;
-  private _emit!: EmitFn;
-  private _mutationObserver!: MutationObserver | null;
+  private _do11yConfig: Partial<Do11yConfig> = {};
+  private _emit: EmitFn = () => {};
+  private _mutationObserver: MutationObserver | null = null;
   // window.setInterval (DOM) returns a number handle; bare `setInterval`
   // resolves to Node's version (Timeout) when @types/node is in scope.
-  private _pathPollId!: number | null;
-  private _lastPath!: string;
-  private _boundHandlePathChange!: (() => void) | null;
-  private _boundPopstateHandler!: (() => void) | null;
-  private _drainTimer!: number | null;
+  private _pathPollId: number | null = null;
+  private _lastPath = "";
+  private _boundHandlePathChange: (() => void) | null = null;
+  private _boundPopstateHandler: (() => void) | null = null;
+  private _drainTimer: number | null = null;
 
   constructor(config: DocsInstrumentationConfig = {}) {
     super("@manototh/do11y", VERSION, config);
   }
 
   /**
-   * Init is called by the base class constructor.
-   * For browser instrumentations that don't patch Node.js modules,
-   * this can return void.
-   */
-  init(): void {
-    // Initialization happens in enable()
-  }
-
-  /**
    * Enable the instrumentation: register all DOM event listeners.
+   * Called by the Browser SDK when the instance is passed in its
+   * `instrumentations` option, or directly via `enable()`.
    */
-  override enable(): void {
-    const userConfig = this.getConfig() as DocsInstrumentationConfig;
+  protected override _onEnable(): void {
+    const userConfig = this._config;
     this._do11yConfig = buildConfig(userConfig);
 
     // Apply framework presets to resolve selectors
@@ -144,43 +127,38 @@ export class DocsInstrumentation extends InstrumentationBase<DocsInstrumentation
       console.log("[Do11y] Instrumentation enabled:", this._do11yConfig.framework);
     }
 
-    // Surface the pre-init window: without a provider, api-logs would drop
-    // records. We buffer and replay them, but the host should really start
-    // the OTel SDK before constructing the instrumentation.
+    // Surface the pre-init window: without a provider, the Logs API would
+    // drop records. We buffer and replay them, but the host should really
+    // start the OTel SDK before enabling the instrumentation.
     if (!providerIsRegistered()) {
       console.warn(
         "[Do11y] No LoggerProvider registered yet — events will be buffered " +
-          "and replayed once the OTel SDK is started. Call startLogsSdk()/" +
-          "startBrowserSdk() BEFORE creating DocsInstrumentation.",
+          "and replayed once the OTel SDK is started. Call startBrowserSdk() " +
+          "BEFORE enabling DocsInstrumentation.",
       );
     }
 
     // Create emit function backed by the OTel Logger, rate-limited to match
     // the standalone transport so rapid duplicate events don't spam the
-    // collector while distinct scroll milestones still get through. The
-    // limiter is created here (not as a class field) because the base class
-    // constructor calls enable() before subclass field initializers run.
+    // collector while distinct scroll milestones still get through.
     const rateLimiter = createRateLimiter();
 
     // ── Pending-event buffer ────────────────────────────────────────────────
-    // api-logs silently drops records emitted before a LoggerProvider is
+    // The Logs API silently drops records emitted before a LoggerProvider is
     // registered (its ProxyLogger resolves to NOOP_LOGGER until a delegate is
     // set). Buffer such events and replay them once a provider appears,
-    // mirroring the standalone transport's OTLP buffer. Everything here is
-    // closure-local for the same reason the rate limiter is: the base class
-    // constructor calls enable() before subclass field initializers run.
+    // mirroring the standalone transport's OTLP buffer.
     const MAX_PENDING = 500;
     const pending: Array<{
       eventName: string;
-      attributes: LogAttributes;
+      attributes: Attributes;
       timestamp: number;
     }> = [];
 
     // Build the full attribute set for a record (session, browser and page
-    // context). Typed as LogAttributes so buffered replays stay compatible
-    // with the OTel API.
-    const buildAttributes = (eventData: Record<string, unknown>): LogAttributes => {
-      const sessionAttributes: LogAttributes =
+    // context), typed so buffered replays stay compatible with the OTel API.
+    const buildAttributes = (eventData: Record<string, unknown>): Attributes => {
+      const sessionAttributes: Attributes =
         this._do11yConfig.sessionAttributes !== false
           ? {
               [ATTR_SESSION_ID]: getSession().id,
@@ -198,7 +176,7 @@ export class DocsInstrumentation extends InstrumentationBase<DocsInstrumentation
 
     const drainPending = (): void => {
       if (pending.length === 0) return;
-      const logger = logs.getLogger("@manototh/do11y");
+      const logger = this.logger;
       for (const evt of pending) {
         logger.emit({
           eventName: evt.eventName,
@@ -275,7 +253,7 @@ export class DocsInstrumentation extends InstrumentationBase<DocsInstrumentation
 
       // Provider is registered: flush any buffered events first, then emit.
       drainPending();
-      logs.getLogger("@manototh/do11y").emit({
+      this.logger.emit({
         eventName,
         severityNumber: 9, // SEVERITY_NUMBER_INFO
         timestamp: Date.now(),
@@ -330,7 +308,7 @@ export class DocsInstrumentation extends InstrumentationBase<DocsInstrumentation
   /**
    * Disable the instrumentation: tear down all event listeners and observers.
    */
-  override disable(): void {
+  protected override _onDisable(): void {
     disconnectSectionObserver();
 
     // Stop the pending-event drain poll

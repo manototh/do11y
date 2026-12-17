@@ -9,7 +9,7 @@ var Do11yBundle = (function(exports) {
 	* Standard attrs from https://opentelemetry.io/docs/specs/semconv/.
 	* Custom do11y attrs use the `browser.do11y.*` namespace.
 	*/
-	const VERSION = "0.2.3";
+	const VERSION = "0.3.0";
 	const ATTR_SESSION_ID = "session.id";
 	const ATTR_URL_PATH = "url.path";
 	const ATTR_URL_FRAGMENT = "url.fragment";
@@ -122,7 +122,7 @@ var Do11yBundle = (function(exports) {
 	//#region src/core/presets.ts
 	const FRAMEWORK_PRESETS = {
 		mintlify: {
-			searchSelector: "#search-bar-entry, #search-bar-entry-mobile, [class*=\"search\"]",
+			searchSelector: "#search-bar-entry, #search-bar-entry-mobile, [data-layout-item=\"search-entry\"], button[aria-label*=\"search\" i], [class*=\"search\"]",
 			copyButtonSelector: "button[class*=\"copy\"], button[aria-label*=\"copy\" i]",
 			codeBlockSelector: "pre, [class*=\"code\"]",
 			navigationSelector: "nav, [role=\"navigation\"], #navbar, #sidebar, [class*=\"nav\"], [class*=\"sidebar\"]",
@@ -1196,9 +1196,12 @@ var Do11yBundle = (function(exports) {
 	/** CDN base URL for dynamic OTel SDK imports. Pinned at build time.
 	*  Change this constant (not a config field) to switch CDN providers. */
 	const OTEL_CDN_BASE = "https://esm.sh/";
-	/** Version of the OTel SDK packages loaded from the CDN.
-	*  Keep in sync with the `@opentelemetry/*` peer/dev dependencies in package.json. */
-	const OTEL_SDK_VERSION = "0.223.0";
+	/** Versions of the OTel packages loaded from the CDN. Keep in sync with the
+	*  `@opentelemetry/*` peer/dev dependencies in package.json (Browser SDK 0.11.0
+	*  line: api 1.10.x, sdk-logs/resources 3.1.x, OTLP exporter 0.302.x). */
+	const OTEL_API_VERSION = "1.10.0";
+	const OTEL_SDK_VERSION = "3.1.2";
+	const OTEL_EXPORTER_VERSION = "0.302.0";
 	/** Emit a single event through the OTel Logger. */
 	function emitOtlpRecord(eventName, event, eventTime) {
 		if (!_otelLogger) return;
@@ -1241,9 +1244,10 @@ var Do11yBundle = (function(exports) {
 				spec
 );
 		};
-		const apiLogs = await importModule(`${cdnBase}@opentelemetry/api-logs@${OTEL_SDK_VERSION}`);
+		const api = await importModule(`${cdnBase}@opentelemetry/api@${OTEL_API_VERSION}`);
+		const resources = await importModule(`${cdnBase}@opentelemetry/resources@${OTEL_SDK_VERSION}`);
 		const sdkLogs = await importModule(`${cdnBase}@opentelemetry/sdk-logs@${OTEL_SDK_VERSION}`);
-		const otlpExporter = await importModule(`${cdnBase}@opentelemetry/exporter-logs-otlp-http@${OTEL_SDK_VERSION}`);
+		const otlpExporter = await importModule(`${cdnBase}@opentelemetry/exporter-logs-otlp-http@${OTEL_EXPORTER_VERSION}`);
 		const resourceAttrs = {
 			"service.name": config.otelSdkServiceName || "do11y",
 			"service.version": VERSION,
@@ -1253,13 +1257,13 @@ var Do11yBundle = (function(exports) {
 			...config.otelSdkResourceAttributes
 		};
 		const loggerProvider = new sdkLogs.LoggerProvider({
-			resource: { attributes: resourceAttrs },
+			resource: resources.resourceFromAttributes(resourceAttrs),
 			processors: [new sdkLogs.BatchLogRecordProcessor({ exporter: new otlpExporter.OTLPLogExporter({
 				url: config.otelSdkEndpoint.replace(/\/$/, "") + "/v1/logs",
 				headers: config.otelSdkHeaders
 			}) })]
 		});
-		apiLogs.logs.setGlobalLoggerProvider(loggerProvider);
+		api.logs.setGlobalLoggerProvider(loggerProvider);
 		_otelLogger = loggerProvider.getLogger("do11y");
 		drainPendingOtlp();
 		if (config.debug) console.log("[Do11y] OTel SDK initialized with endpoint:", config.otelSdkEndpoint);
@@ -1590,7 +1594,7 @@ var Do11yBundle = (function(exports) {
 			return !!config.endpoint;
 		},
 		getQueueSize: () => getQueueLength(),
-		version: "0.2.3",
+		version: "0.3.0",
 		destroy: () => destroy()
 	};
 	//#endregion

@@ -81,6 +81,8 @@ new DocsInstrumentation({
 });
 ```
 
+The instrumentation starts tracking when the Browser SDK enables it. Pass it in the SDK's `instrumentations` option or call `enable()` yourself.
+
 The following options from the full configuration are **not** supported by `DocsInstrumentation`:
 
 | `flushInterval`, `maxBatchSize` | Standalone batch queue. Batching is handled by the OTel SDK batch processor. |

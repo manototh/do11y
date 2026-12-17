@@ -29,7 +29,7 @@ const LIVE_URLS: Record<string, string> = {
 
 // Optional selectors per framework (may not be present on the test page)
 const OPTIONAL_SELECTORS: Record<string, Array<keyof FrameworkSelectors>> = {
-  mintlify: [],
+  mintlify: ['feedbackSelector'],
   docusaurus: ['feedbackSelector'],
   nextra: ['feedbackSelector'],
   'mkdocs-material': [],

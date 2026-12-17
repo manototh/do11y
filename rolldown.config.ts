@@ -28,8 +28,8 @@ export default defineConfig([
       entryFileNames: 'index.js',
     },
     external: [
-      '@opentelemetry/instrumentation',
-      '@opentelemetry/api-logs',
+      '@opentelemetry/browser-api',
+      '@opentelemetry/api',
     ],
   },
 ]);

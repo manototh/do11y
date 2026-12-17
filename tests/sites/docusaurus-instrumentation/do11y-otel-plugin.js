@@ -10,12 +10,12 @@
  * built output to a real path OUTSIDE `node_modules` — which escapes Babel's
  * default `exclude: /node_modules/` and gets its ES class syntax transpiled
  * into ES5 helpers. Those helpers cannot subclass the native
- * `InstrumentationBase` that `@opentelemetry/instrumentation` ships
+ * `InstrumentationBase` that `@opentelemetry/browser-api` ships
  * (`TypeError: Class constructor InstrumentationBase cannot be invoked
  * without 'new'`). Shipping the pre-built `dist/` as-is avoids that.
  *
- * Version alignment: this site pins `@opentelemetry/browser-sdk@0.6.0`, which
- * targets the 0.223.x `@opentelemetry/api-logs` line
+ * Version alignment: this site pins `@opentelemetry/browser-sdk@0.11.0`, which
+ * targets the `@opentelemetry/api` 1.10.x logs API.
  */
 const path = require('path');
 const fs = require('fs');

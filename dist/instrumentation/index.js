@@ -1,5 +1,5 @@
-import { InstrumentationBase } from "@opentelemetry/instrumentation";
-import { logs } from "@opentelemetry/api-logs";
+import { InstrumentationBase } from "@opentelemetry/browser-api";
+import { logs } from "@opentelemetry/api";
 //#region src/core/constants.ts
 /**
 * Do11y — Documentation Observability
@@ -9,7 +9,7 @@ import { logs } from "@opentelemetry/api-logs";
 * Standard attrs from https://opentelemetry.io/docs/specs/semconv/.
 * Custom do11y attrs use the `browser.do11y.*` namespace.
 */
-const VERSION = "0.2.3";
+const VERSION = "0.3.0";
 const ATTR_SESSION_ID = "session.id";
 const ATTR_URL_PATH = "url.path";
 const ATTR_URL_FRAGMENT = "url.fragment";
@@ -88,7 +88,7 @@ const SELECTOR_KEYS = [
 //#region src/core/presets.ts
 const FRAMEWORK_PRESETS = {
 	mintlify: {
-		searchSelector: "#search-bar-entry, #search-bar-entry-mobile, [class*=\"search\"]",
+		searchSelector: "#search-bar-entry, #search-bar-entry-mobile, [data-layout-item=\"search-entry\"], button[aria-label*=\"search\" i], [class*=\"search\"]",
 		copyButtonSelector: "button[class*=\"copy\"], button[aria-label*=\"copy\" i]",
 		codeBlockSelector: "pre, [class*=\"code\"]",
 		navigationSelector: "nav, [role=\"navigation\"], #navbar, #sidebar, [class*=\"nav\"], [class*=\"sidebar\"]",
@@ -1107,24 +1107,21 @@ function buildConfig(userConfig) {
 * pipeline as their auto-instrumentations.
 *
 * Example:
-*   import { startLogsSdk } from '@opentelemetry/browser-sdk/logs';
+*   import { startBrowserSdk } from '@opentelemetry/browser-sdk';
 *   import { DocsInstrumentation } from '@manototh/do11y/instrumentation';
 *
-*   startLogsSdk({
+*   startBrowserSdk({
 *     serviceName: 'my-docs',
 *     logs: { exportConfig: { url: 'https://otel.example.com/v1/logs' } },
+*     instrumentations: [new DocsInstrumentation({ framework: 'mintlify' })],
 *   });
-*
-*   // DocsInstrumentation self-enables on construction; the LoggerProvider
-*   // must be registered first (see startLogsSdk above).
-*   new DocsInstrumentation({ framework: 'mintlify' });
 */
 /**
 * True once a global LoggerProvider is registered. Before registration,
-* logs.getLoggerProvider() returns api-logs' ProxyLoggerProvider, which
+* logs.getLoggerProvider() returns the Logs API's ProxyLoggerProvider, which
 * exposes an internal `_setDelegate` method; real providers (e.g. sdk-logs
-* LoggerProvider) do not. api-logs version negotiation shares the same
-* proxy across copies, so this holds regardless of which copy registered.
+* LoggerProvider) do not. The API registry is shared across copies via
+* globalThis, so this holds regardless of which copy registered.
 */
 function providerIsRegistered() {
 	try {
@@ -1144,22 +1141,27 @@ function providerIsRegistered() {
 var DocsInstrumentation = class extends InstrumentationBase {
 	constructor(config = {}) {
 		super("@manototh/do11y", VERSION, config);
+		this._do11yConfig = {};
+		this._emit = () => {};
+		this._mutationObserver = null;
+		this._pathPollId = null;
+		this._lastPath = "";
+		this._boundHandlePathChange = null;
+		this._boundPopstateHandler = null;
+		this._drainTimer = null;
 	}
 	/**
-	* Init is called by the base class constructor.
-	* For browser instrumentations that don't patch Node.js modules,
-	* this can return void.
-	*/
-	init() {}
-	/**
 	* Enable the instrumentation: register all DOM event listeners.
+	* Called by the Browser SDK when the instance is passed in its
+	* `instrumentations` option, or directly via `enable()`.
 	*/
-	enable() {
-		this._do11yConfig = buildConfig(this.getConfig());
+	_onEnable() {
+		const userConfig = this._config;
+		this._do11yConfig = buildConfig(userConfig);
 		applyFrameworkSelectors(this._do11yConfig);
 		if (shouldDisableTracking(this._do11yConfig)) return;
 		if (this._do11yConfig.debug) console.log("[Do11y] Instrumentation enabled:", this._do11yConfig.framework);
-		if (!providerIsRegistered()) console.warn("[Do11y] No LoggerProvider registered yet — events will be buffered and replayed once the OTel SDK is started. Call startLogsSdk()/startBrowserSdk() BEFORE creating DocsInstrumentation.");
+		if (!providerIsRegistered()) console.warn("[Do11y] No LoggerProvider registered yet — events will be buffered and replayed once the OTel SDK is started. Call startBrowserSdk() BEFORE enabling DocsInstrumentation.");
 		const rateLimiter = createRateLimiter();
 		const MAX_PENDING = 500;
 		const pending = [];
@@ -1178,7 +1180,7 @@ var DocsInstrumentation = class extends InstrumentationBase {
 		};
 		const drainPending = () => {
 			if (pending.length === 0) return;
-			const logger = logs.getLogger("@manototh/do11y");
+			const logger = this.logger;
 			for (const evt of pending) logger.emit({
 				eventName: evt.eventName,
 				severityNumber: 9,
@@ -1219,7 +1221,7 @@ var DocsInstrumentation = class extends InstrumentationBase {
 				return;
 			}
 			drainPending();
-			logs.getLogger("@manototh/do11y").emit({
+			this.logger.emit({
 				eventName,
 				severityNumber: 9,
 				timestamp: Date.now(),
@@ -1265,7 +1267,7 @@ var DocsInstrumentation = class extends InstrumentationBase {
 	/**
 	* Disable the instrumentation: tear down all event listeners and observers.
 	*/
-	disable() {
+	_onDisable() {
 		disconnectSectionObserver();
 		if (this._drainTimer !== null) {
 			window.clearInterval(this._drainTimer);

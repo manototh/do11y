@@ -12,6 +12,13 @@ head:
 
 # Changelog
 
+## v0.3.0
+
+**Release date:** 2026-12-17
+
+- **Align OpenTelemetry instrumentation path with OpenTelemetry Browser SDK 0.11.0:** The `@opentelemetry/api-logs` and `@opentelemetry/instrumentation` peer dependencies were replaced by `@opentelemetry/api` and `@opentelemetry/browser-api`. No backward compatibility with earlier versions. If you use the OpenTelemetry instrumentation path, upgrade `@opentelemetry/browser-sdk` to 0.11.0 and `@opentelemetry/api` to `^1.10.0`.
+- **Fix Mintlify search tracking:** The Mintlify preset now matches the current search button.
+
 ## v0.2.3
 
 **Release date:** 2026-10-23

@@ -7,6 +7,7 @@
  * No credentials required. Uses a mock LoggerProvider via vi.mock.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { logs } from '@opentelemetry/api';
 import {
   setupTestDOM,
   teardownTestDOM,
@@ -17,11 +18,8 @@ import {
 import { resetTrackedScrollDepths } from '@do11y/core/tracking/scroll';
 import { VERSION } from '@do11y/core/constants';
 
-// Mock @opentelemetry/api-logs so DocsInstrumentation uses our test logger.
-// `providerRegistered` controls whether getLoggerProvider() reports a real
-// provider or api-logs' ProxyLoggerProvider (which exposes `_setDelegate`) —
-// do11y uses that to buffer events until a provider is registered.
-let providerRegistered = true;
+// Register a fake LoggerProvider on the real Logs API so DocsInstrumentation
+// resolves its logger through the same global registry the OTel SDK uses.
 const mockLogRecords: Array<{
   eventName: string;
   severityNumber: number;
@@ -30,35 +28,16 @@ const mockLogRecords: Array<{
   body: string;
 }> = [];
 
-const realLoggerProvider = {
-  getLogger: () => ({
-    emit: (record: any) => {
-      mockLogRecords.push({ ...record, attributes: { ...record.attributes } });
-    },
-  }),
-};
-const proxyLoggerProvider = {
-  // Matches api-logs' ProxyLoggerProvider shape (present before a real
-  // provider is registered).
-  _setDelegate: () => {},
-  getLogger: () => ({
-    emit: (record: any) => {
-      mockLogRecords.push({ ...record, attributes: { ...record.attributes } });
-    },
-  }),
-};
-
-vi.mock('@opentelemetry/api-logs', () => ({
-  logs: {
-    getLoggerProvider: () =>
-      providerRegistered ? realLoggerProvider : proxyLoggerProvider,
+function makeCaptureProvider(records: typeof mockLogRecords) {
+  return {
     getLogger: () => ({
       emit: (record: any) => {
-        mockLogRecords.push({ ...record, attributes: { ...record.attributes } });
+        records.push({ ...record, attributes: { ...record.attributes } });
       },
     }),
-  },
-}));
+  };
+}
+const captureProvider = makeCaptureProvider(mockLogRecords);
 
 import { DocsInstrumentation } from '@do11y/instrumentation/index';
 import type { DocsInstrumentationConfig } from '@do11y/instrumentation/config';
@@ -124,6 +103,8 @@ describe('export / instrumentation-otel', () => {
       </body></html>
     `);
     clearRecords();
+    logs.disable();
+    logs.setGlobalLoggerProvider(captureProvider as any);
   });
 
   afterEach(() => {
@@ -131,6 +112,7 @@ describe('export / instrumentation-otel', () => {
       instrumentation.disable();
     }
     teardownTestDOM();
+    logs.disable();
   });
 
   it('emits page_view event when enabled', () => {
@@ -319,10 +301,7 @@ describe('export / instrumentation-otel', () => {
     });
 
     // Large rate-limit window to force collisions between milestones.
-    // enabled:false avoids the base constructor auto-enabling as well, which
-    // would register a second (unrate-limited) emit path.
     instrumentation = new DocsInstrumentation(makeConfig({
-      enabled: false,
       scrollThresholds: [25, 50, 75, 90],
       rateLimitMs: 1000,
     }));
@@ -336,10 +315,7 @@ describe('export / instrumentation-otel', () => {
   });
 
   it('rate-limits duplicate same-type events', () => {
-    // enabled:false so the base constructor doesn't auto-enable too; a single
-    // enable() registers one listener set sharing one rate limiter.
     instrumentation = new DocsInstrumentation(makeConfig({
-      enabled: false,
       rateLimitMs: 1000,
     }));
     instrumentation.enable();
@@ -533,60 +509,62 @@ describe('export / instrumentation-otel', () => {
 
       expect(getRecords().length).toBeGreaterThan(0);
     });
+  });
 
-    it('keeps debug logging when self-enabled via the constructor', () => {
-      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-      // No explicit .enable() — InstrumentationBase's constructor self-enables.
-      // Regression: the subclass field initializers used to wipe _do11yConfig
-      // right after the constructor's enable(), silently turning debug logging
-      // off for everything after the init events.
-      instrumentation = new DocsInstrumentation(makeConfig({ debug: true }));
-      clearRecords();
-      logSpy.mockClear();
+  describe('lifecycle', () => {
+    it('does not emit events until enabled', () => {
+      instrumentation = new DocsInstrumentation(makeConfig());
 
       clickElement(document.querySelector('a[href="/guide"]')!);
+      expect(getRecords().length).toBe(0);
 
-      const eventLogs = logSpy.mock.calls.filter((call) => call[0] === '[Do11y] Event:');
-      expect(eventLogs.length).toBeGreaterThanOrEqual(1);
-      expect(eventLogs[0][1]).toBe('browser.do11y.link_click');
-      logSpy.mockRestore();
+      instrumentation.enable();
+      expect(getRecords().length).toBeGreaterThan(0);
     });
 
-    it('omits session attributes on the self-enable path when sessionAttributes is false', () => {
-      // No explicit .enable() — exercises the constructor self-enable path
-      // where the field-initializer bug used to wipe the config (which made
-      // sessionAttributes:false a no-op and duplicated session.id).
-      instrumentation = new DocsInstrumentation(makeConfig({ sessionAttributes: false }));
+    it('re-wires tracking when re-enabled after disable()', () => {
+      instrumentation = new DocsInstrumentation(makeConfig());
+      instrumentation.enable();
+      instrumentation.disable();
+      clearRecords();
 
-      const records = getRecords();
-      expect(records.length).toBeGreaterThan(0);
-      for (const record of records) {
-        expect(record.attributes).not.toHaveProperty('session.id');
-        expect(record.attributes).not.toHaveProperty('browser.do11y.session_page_count');
-      }
+      instrumentation.enable();
+      clickElement(document.querySelector('a[href="/guide"]')!);
+
+      const names = getRecords().map((r) => r.eventName);
+      expect(names).toContain('browser.do11y.page_view');
+      expect(names).toContain('browser.do11y.link_click');
+    });
+
+    it('emits through the loggerProvider passed to enable(deps)', () => {
+      const injectedRecords: typeof mockLogRecords = [];
+      const injectedProvider = makeCaptureProvider(injectedRecords);
+
+      instrumentation = new DocsInstrumentation(makeConfig());
+      instrumentation.enable({ loggerProvider: injectedProvider as any });
+
+      expect(injectedRecords.length).toBeGreaterThan(0);
+      expect(getRecords().length).toBe(0);
     });
   });
 
   describe('buffering before a LoggerProvider is registered', () => {
     it('buffers events and replays them once a provider is registered', () => {
-      providerRegistered = false;
-      try {
-        // Self-enables via the constructor; the init events (page_view,
-        // scroll_depth) are emitted with no provider registered → buffered.
-        instrumentation = new DocsInstrumentation(makeConfig());
-        instrumentation.enable();
-        expect(getRecords().length).toBe(0);
+      logs.disable();
 
-        // The provider registers late; the next emit drains the buffer.
-        providerRegistered = true;
-        clickElement(document.querySelector('a[href="/guide"]')!);
+      // Init events (page_view, scroll_depth) are emitted with no provider
+      // registered → buffered.
+      instrumentation = new DocsInstrumentation(makeConfig());
+      instrumentation.enable();
+      expect(getRecords().length).toBe(0);
 
-        const names = getRecords().map((r) => r.eventName);
-        expect(names).toContain('browser.do11y.page_view');
-        expect(names).toContain('browser.do11y.link_click');
-      } finally {
-        providerRegistered = true;
-      }
+      // The provider registers late; the next emit drains the buffer.
+      logs.setGlobalLoggerProvider(captureProvider as any);
+      clickElement(document.querySelector('a[href="/guide"]')!);
+
+      const names = getRecords().map((r) => r.eventName);
+      expect(names).toContain('browser.do11y.page_view');
+      expect(names).toContain('browser.do11y.link_click');
     });
   });
 });
