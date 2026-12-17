@@ -8,7 +8,8 @@ import { SELECTOR_KEYS } from "./constants.js";
 
 export const FRAMEWORK_PRESETS: Record<string, FrameworkSelectors> = {
   mintlify: {
-    searchSelector: '#search-bar-entry, #search-bar-entry-mobile, [class*="search"]',
+    searchSelector:
+      '#search-bar-entry, #search-bar-entry-mobile, [data-layout-item="search-entry"], button[aria-label*="search" i], [class*="search"]',
     copyButtonSelector: 'button[class*="copy"], button[aria-label*="copy" i]',
     codeBlockSelector: 'pre, [class*="code"]',
     navigationSelector:

@@ -22,7 +22,9 @@ import type { FrameworkSelectors } from '@do11y/core/types';
 const FRAMEWORK_FIXTURES: Record<string, () => string> = {
   mintlify: () => `<!DOCTYPE html><html><body>
     <nav id="navbar"><a href="/">Home</a></nav>
-    <div id="search-bar-entry"></div>
+    <div data-layout-item="assistant-search">
+      <button type="button" data-layout-item="search-entry" aria-label="Search" aria-keyshortcuts="Meta+K Control+K">Search</button>
+    </div>
     <main><article>
       <h1>Title</h1>
       <pre><code>code here</code></pre>

@@ -88,7 +88,7 @@ const SELECTOR_KEYS = [
 //#region src/core/presets.ts
 const FRAMEWORK_PRESETS = {
 	mintlify: {
-		searchSelector: "#search-bar-entry, #search-bar-entry-mobile, [class*=\"search\"]",
+		searchSelector: "#search-bar-entry, #search-bar-entry-mobile, [data-layout-item=\"search-entry\"], button[aria-label*=\"search\" i], [class*=\"search\"]",
 		copyButtonSelector: "button[class*=\"copy\"], button[aria-label*=\"copy\" i]",
 		codeBlockSelector: "pre, [class*=\"code\"]",
 		navigationSelector: "nav, [role=\"navigation\"], #navbar, #sidebar, [class*=\"nav\"], [class*=\"sidebar\"]",
