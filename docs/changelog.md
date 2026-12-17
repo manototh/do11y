@@ -16,11 +16,8 @@ head:
 
 **Release date:** 2026-12-17
 
-- **Align OpenTelemetry instrumentation path with Browser SDK 0.11.0:** The `@opentelemetry/api-logs` and `@opentelemetry/instrumentation` peer dependencies were replaced by `@opentelemetry/api` (`>=1.10.0 <1.11.0`) and `@opentelemetry/browser-api` (`^0.4.0`). Browser SDK 0.7.0 moved instrumentations to a browser-native `InstrumentationBase`, and Browser SDK 0.9.0 moved the logs API from `@opentelemetry/api-logs` into `@opentelemetry/api@1.10.0`. No backward compatibility with earlier versions. If you use the OpenTelemetry instrumentation path, upgrade `@opentelemetry/browser-sdk` to 0.11.0 and `@opentelemetry/api` to `^1.10.0`.
-- **`DocsInstrumentation` is enabled by the Browser SDK:** It now extends the browser-native `InstrumentationBase` from `@opentelemetry/browser-api`. It no longer starts tracking on construction; pass it to `startBrowserSdk()`'s `instrumentations` option (or call `enable()` yourself). The SDK passes its LoggerProvider to the instrumentation.
-- **`startLogsSdk()` no longer enables instrumentations:** Browser SDK 0.11.0's `startLogsSdk()` only starts the logs signal. The documented setup now uses `startBrowserSdk({ logs: { exportConfig: { url } }, instrumentations: [new DocsInstrumentation()] })`.
-- **Fix Mintlify search tracking:** The Mintlify preset now matches the current search button (`[data-layout-item="search-entry"]` and `button[aria-label*="search" i]`), which no longer uses the `#search-bar-entry` id or a class containing `search`.
-- **Update script-tag OTLP CDN packages:** The OTLP destination loads `@opentelemetry/api@1.10.0`, `@opentelemetry/resources@3.1.2`, `@opentelemetry/sdk-logs@3.1.2`, and `@opentelemetry/exporter-logs-otlp-http@0.302.0` from the CDN.
+- **Align OpenTelemetry instrumentation path with OpenTelemetry Browser SDK 0.11.0:** The `@opentelemetry/api-logs` and `@opentelemetry/instrumentation` peer dependencies were replaced by `@opentelemetry/api` and `@opentelemetry/browser-api`. No backward compatibility with earlier versions. If you use the OpenTelemetry instrumentation path, upgrade `@opentelemetry/browser-sdk` to 0.11.0 and `@opentelemetry/api` to `^1.10.0`.
+- **Fix Mintlify search tracking:** The Mintlify preset now matches the current search button.
 
 ## v0.2.3
 
